@@ -1132,6 +1132,165 @@ async function renderPengguna(force) {
   ({ versi: admVersi, subjek: admSubjek, pengguna: admPengguna, log: admLog })[adminSub]();
 }
 
+
+/* ---------- ADMIN: Eksport & import agihan (fail JSON, serasi Agihan Guru lama & ActivTime) ---------- */
+const AT_MODE = typeof SAYA !== 'undefined';   // ActivTime (berbilang sekolah)
+const impNorm = s => String(s || '').trim().replace(/\s+/g, ' ').toUpperCase();
+const tanpaSek = rows => (rows || []).map(r => { const o = { ...r }; delete o.sekolah; return o; });
+async function semuaBaris(t, cols = '*') {
+  let out = [], i = 0;
+  for (;;) { const r = await q(sb.from(t).select(cols).range(i, i + 999)); out = out.concat(r); if (r.length < 1000) return out; i += 1000; }
+}
+async function eksportAgihan() {
+  toast('Menyediakan fail eksport…', 6000);
+  try {
+    const T = ['settings', 'tahap', 'subjects', 'classes', 'teachers', 'versi', 'subjek_tahap', 'allocations', 'guru_kelas', 'pengguna'];
+    const r = await Promise.all(T.map(t => semuaBaris(t)));
+    const d = { format: 'agihan-guru', versi_format: 1, dieksport: new Date().toISOString(), oleh: user?.email || '',
+      sumber: AT_MODE ? 'ActivTime' : 'Agihan Guru', sekolah: D?.settings?.sekolah || '' };
+    T.forEach((t, i) => d[t] = tanpaSek(r[i]));
+    d.allocations = d.allocations.map(a => ({ versi_id: a.versi_id, subject_code: a.subject_code, class_name: a.class_name, slot: a.slot, teacher_id: a.teacher_id }));
+    const nama = ('agihan-' + (d.sekolah || 'sekolah') + '-' + new Date().toISOString().slice(0, 10)).replace(/[^\w\-]+/g, '_') + '.json';
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(d)], { type: 'application/json' })); a.download = nama; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+    toast(`Dieksport: ${d.versi.length} versi, ${d.teachers.length} guru, ${d.classes.length} kelas, ${d.allocations.length} slot`, 4000);
+  } catch (e) { msg('Eksport gagal', esc(fail(e))); }
+}
+
+function dlgImport() {
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.json,application/json';
+  inp.onchange = async () => {
+    let d; try { d = JSON.parse(await inp.files[0].text()); } catch (e) { return msg('Fail tidak sah', 'Fail ini bukan JSON.'); }
+    if (d?.format !== 'agihan-guru' || !Array.isArray(d.versi)) return msg('Fail tidak sah', 'Pilih fail yang dieksport dari <b>Admin → Versi agihan → Eksport</b> (Agihan Guru lama atau ActivTime).');
+    bukaDlgImport(d);
+  };
+  inp.click();
+}
+function bukaDlgImport(d) {
+  $('#mImp')?.remove();
+  const kira = v => (d.allocations || []).filter(a => a.versi_id === v.id), isi = v => kira(v).filter(a => a.teacher_id != null).length;
+  const lokal = new Set(D.classes.map(impNorm));
+  const kelasTiada = (d.classes || []).filter(c => !lokal.has(impNorm(c.name)));
+  const vs = [...d.versi].sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
+  document.body.insertAdjacentHTML('beforeend', `<div class="modal show" id="mImp"><div class="box wide">
+    <h3>Import agihan dari fail</h3>
+    <div class="muted small"><b>${esc(d.sekolah || 'Sekolah')}</b> · ${esc(d.sumber || '')} · dieksport ${esc(new Date(d.dieksport).toLocaleString('ms-MY'))}<br>
+      ${(d.teachers || []).length} guru · ${(d.classes || []).length} kelas · ${(d.subjects || []).length} subjek · ${(d.pengguna || []).length} pengguna</div>
+    <div class="faint small" style="margin:10px 0 4px;font-weight:700">VERSI UNTUK DIIMPORT — setiap satu menjadi versi baharu di sini (data sedia ada tidak dipadam)</div>
+    ${vs.map(v => `<label class="radio-c"><input type="checkbox" data-iv="${v.id}"${v.aktif ? ' checked' : ''}><div style="flex:1"><b>${esc(v.nama)}</b>${v.aktif ? ' <span class="vtag cur">Semasa</span>' : ''}
+      <span class="muted small">${isi(v)}/${kira(v).length} slot diisi</span>
+      <input type="text" data-in="${v.id}" value="${esc(VERSI.some(x => x.nama.toLowerCase() === v.nama.toLowerCase()) ? v.nama + ' (import)' : v.nama)}" style="margin-top:6px;width:100%;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--surface)"></div></label>`).join('')}
+    <label class="row small" style="gap:8px;margin:8px 0 0"><input type="checkbox" id="iAktif" checked> Jadikan versi <b>semasa</b> dari fail sebagai versi semasa di sini</label>
+    <label class="row small" style="gap:8px;margin:6px 0 0"><input type="checkbox" id="iSet" checked> Salin tetapan (waktu min/maks, sesi, guru kelas)</label>
+    ${kelasTiada.length ? (AT_MODE
+      ? `<label class="row small" style="gap:8px;margin:6px 0 0"><input type="checkbox" id="iKelas" checked> Tambah ${kelasTiada.length} kelas yang belum ada (${esc(kelasTiada.slice(0, 6).map(c => c.name).join(', '))}${kelasTiada.length > 6 ? '…' : ''})</label>`
+      : `<div class="ro-note" style="margin-top:8px">${kelasTiada.length} kelas dalam fail tiada di sini dan akan dilangkau: ${esc(kelasTiada.slice(0, 8).map(c => c.name).join(', '))}</div>`) : ''}
+    <label class="row small" style="gap:8px;margin:6px 0 0"><input type="checkbox" id="iPg"${AT_MODE ? ' checked' : ''}> Daftar pengguna dari fail yang belum berdaftar (peranan dikekalkan)</label>
+    <div class="faint small" style="margin-top:8px">Guru dipadankan ikut nama; guru yang tiada akan ditambah. Subjek & tahap yang tiada akan ditambah.</div>
+    <div class="log" id="iLog" style="margin-top:10px;max-height:200px;display:none"></div>
+    <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" id="iBatal">Tutup</button><button class="btn pri" id="iOk">Import</button></div>
+  </div></div>`);
+  $('#iBatal').onclick = () => $('#mImp').remove();
+  $('#iOk').onclick = async () => {
+    const pilih = vs.filter(v => $(`[data-iv="${v.id}"]`).checked).map(v => ({ v, nama: $(`[data-in="${v.id}"]`).value.trim() || v.nama }));
+    if (!pilih.length) return toast('Pilih sekurang-kurangnya satu versi');
+    const dup = pilih.find(p => VERSI.some(x => x.nama.toLowerCase() === p.nama.toLowerCase()));
+    if (dup) return toast(`Nama versi "${dup.nama}" sudah wujud — tukar nama`);
+    if (dirty() && !confirm('Perubahan belum disimpan akan hilang. Teruskan?')) return;
+    $('#iOk').disabled = true; $('#iBatal').disabled = true; $('#iLog').style.display = '';
+    const log = (t, bad) => { $('#iLog').insertAdjacentHTML('beforeend', `<div${bad ? ' style="color:var(--bad)"' : ''}>${esc(t)}</div>`); $('#iLog').scrollTop = 1e6; };
+    try {
+      await jalanImport(d, pilih, { aktif: $('#iAktif').checked, set: $('#iSet').checked, kelas: !!$('#iKelas')?.checked, pg: $('#iPg').checked }, log);
+      log('✔ Selesai.');
+      pending.clear(); gkPending.clear(); PG = null; D = null; await load(); adminSub = 'versi'; view = 'pengguna'; render();
+    } catch (e) { log('✖ ' + fail(e), true); }
+    $('#iBatal').disabled = false; $('#iBatal').textContent = 'Tutup';
+  };
+}
+
+async function jalanImport(d, pilih, opt, log) {
+  const [tch, sub, cls, thp] = await Promise.all([semuaBaris('teachers', 'id,name,bil'), semuaBaris('subjects', 'code,sort'), semuaBaris('classes', 'name,sort'), semuaBaris('tahap', 'kod,tahun')]);
+  // tahap
+  const kodT = new Set(thp.map(t => t.kod)), tahunAda = new Set(thp.flatMap(t => t.tahun || []));
+  if (AT_MODE) for (const t of d.tahap || []) {
+    if (kodT.has(t.kod)) continue;
+    if ((t.tahun || []).some(y => tahunAda.has(y))) { log(`Tahap ${t.kod} dilangkau (tahun bertindih dengan tahap sedia ada)`); continue; }
+    await q(sb.from('tahap').insert({ kod: t.kod, nama: t.nama, tahun: t.tahun || [], sort: t.sort || 0 })); kodT.add(t.kod); log(`+ Tahap ${t.nama}`);
+  }
+  // subjek
+  const kodS = new Set(sub.map(s => s.code)); let sMax = Math.max(0, ...sub.map(s => s.sort || 0));
+  const sBaru = (d.subjects || []).filter(s => !kodS.has(s.code)).map(s => ({ code: s.code, title: s.title, name: s.name, sort: ++sMax, parts: s.parts ?? null }));
+  if (sBaru.length) { await q(sb.from('subjects').insert(sBaru)); sBaru.forEach(s => kodS.add(s.code)); log(`+ ${sBaru.length} subjek: ${sBaru.map(s => s.code).join(', ')}`); }
+  // kelas
+  const kelasLokal = new Map(cls.map(c => [impNorm(c.name), c.name]));
+  if (opt.kelas) {
+    let kMax = Math.max(0, ...cls.map(c => c.sort || 0));
+    const kb = (d.classes || []).filter(c => !kelasLokal.has(impNorm(c.name))).map(c => ({ name: c.name, tahun: c.tahun, sort: c.sort ?? ++kMax }));
+    if (kb.length) { await q(sb.from('classes').insert(kb)); kb.forEach(c => kelasLokal.set(impNorm(c.name), c.name)); log(`+ ${kb.length} kelas`); }
+  }
+  // guru
+  const peta = {}, ikutNama = new Map(tch.map(t => [impNorm(t.name), t.id]));
+  let bMax = Math.max(0, ...tch.map(t => t.bil || 0));
+  const gBaru = (d.teachers || []).filter(t => !ikutNama.has(impNorm(t.name)));
+  if (gBaru.length) {
+    const r = await q(sb.from('teachers').insert(gBaru.map(t => ({ name: t.name.trim().replace(/\s+/g, ' '), bil: ++bMax, aktif: t.aktif !== false }))).select('id,name'));
+    r.forEach(t => ikutNama.set(impNorm(t.name), t.id)); log(`+ ${r.length} guru baharu`);
+  }
+  (d.teachers || []).forEach(t => peta[t.id] = ikutNama.get(impNorm(t.name)) ?? null);
+  log(`Guru dipadankan: ${(d.teachers || []).length - gBaru.length} sedia ada, ${gBaru.length} baharu`);
+  // tetapan
+  if (opt.set) {
+    const ada = new Set((await q(sb.from('settings').select('key'))).map(s => s.key));
+    for (const s of d.settings || []) {
+      if (!['waktu_min', 'waktu_max', 'gk_min_waktu', 'gk_subjek_tambahan', 'pk_kurikulum', 'sesi'].includes(s.key)) continue;
+      if (ada.has(s.key)) await q(sb.from('settings').update({ value: s.value }).eq('key', s.key));
+      else if (AT_MODE) await q(sb.from('settings').insert({ key: s.key, value: s.value }));
+    }
+    log('Tetapan disalin');
+  }
+  // versi
+  let vAktif = null;
+  for (const { v, nama } of pilih) {
+    const vid = await q(sb.rpc('cipta_versi', { p_nama: nama, p_mod: 'kosong', p_aktifkan: false, p_catatan: v.catatan || ('Import ' + new Date().toLocaleDateString('ms-MY')) }));
+    if (v.aktif) vAktif = vid;
+    await q(sb.from('subjek_tahap').delete().eq('versi_id', vid));
+    const st = (d.subjek_tahap || []).filter(x => x.versi_id === v.id && kodT.has(x.tahap_kod) && kodS.has(x.subject_code))
+      .map(x => ({ versi_id: vid, tahap_kod: x.tahap_kod, subject_code: x.subject_code, waktu: x.waktu, bil_slot: x.bil_slot, kolaborasi: !!x.kolaborasi, kredit_penuh: !!x.kredit_penuh }));
+    if (st.length) await q(sb.from('subjek_tahap').insert(st));
+    if (v.pautan?.length) await q(sb.from('versi').update({ pautan: v.pautan }).eq('id', vid).select('id'));
+    await q(sb.rpc('selaras_slot', { p_versi: vid }));
+    const [al, gk] = await Promise.all([semuaBaris('allocations', 'id,subject_code,class_name,slot,teacher_id,versi_id').then(r => r.filter(a => a.versi_id === vid)),
+      q(sb.from('guru_kelas').select('class_name,teacher_id').eq('versi_id', vid))]);
+    const key = (s, c, n) => s + '|' + impNorm(c) + '|' + n;
+    const sasaran = new Map((d.allocations || []).filter(a => a.versi_id === v.id && a.teacher_id != null).map(a => [key(a.subject_code, a.class_name, a.slot), peta[a.teacher_id]]));
+    const ch = []; let hilang = 0;
+    for (const a of al) { const t = sasaran.get(key(a.subject_code, a.class_name, a.slot)); if (t != null && t !== a.teacher_id) ch.push({ id: a.id, old: a.teacher_id, t }); }
+    const adaSlot = new Set(al.map(a => key(a.subject_code, a.class_name, a.slot)));
+    sasaran.forEach((_, k) => { if (!adaSlot.has(k)) hilang++; });
+    const gkNow = Object.fromEntries(gk.map(g => [impNorm(g.class_name), g]));
+    const gch = (d.guru_kelas || []).filter(g => g.versi_id === v.id && g.teacher_id != null && gkNow[impNorm(g.class_name)])
+      .map(g => ({ cls: gkNow[impNorm(g.class_name)].class_name, old: gkNow[impNorm(g.class_name)].teacher_id, t: peta[g.teacher_id] })).filter(g => g.t != null && g.t !== g.old);
+    let ok = 0, tolak = 0;
+    for (let i = 0; i < Math.max(ch.length, gch.length); i += 300) {
+      const r = await q(sb.rpc('simpan_agihan', { p_changes: ch.slice(i, i + 300), p_guru_kelas: gch.slice(i, i + 300), p_versi: vid }));
+      ok += r.saved?.length || 0; tolak += (r.ditolak?.length || 0) + (r.conflicts?.length || 0);
+    }
+    log(`✔ Versi "${nama}": ${ok} slot/guru kelas diisi${tolak ? `, ${tolak} ditolak` : ''}${hilang ? `, ${hilang} slot dalam fail tiada di sini (kelas/subjek tiada)` : ''}`, !!tolak);
+  }
+  if (opt.aktif && vAktif) { await q(sb.rpc('aktifkan_versi', { p_id: vAktif })); log('Versi semasa ditukar'); }
+  // pengguna
+  if (opt.pg && (d.pengguna || []).length) {
+    const ada = new Set((await semuaBaris('pengguna', 'email')).map(p => p.email.toLowerCase()));
+    let n = 0, gagal = [];
+    for (const p of d.pengguna) {
+      const e = String(p.email || '').toLowerCase(); if (!e || ada.has(e)) continue;
+      try { await q(sb.from('pengguna').insert({ email: e, nama: p.nama || null, peranan: p.peranan || 'guru', subjek: p.subjek || [], teacher_id: p.teacher_id != null ? peta[p.teacher_id] ?? null : null, aktif: p.aktif !== false })); n++; }
+      catch (err) { gagal.push(e); }
+    }
+    log(`+ ${n} pengguna didaftarkan${gagal.length ? `; ${gagal.length} gagal (mungkin berdaftar di sekolah lain): ${gagal.slice(0, 5).join(', ')}` : ''}`, gagal.length > 0);
+  }
+}
+
 function admLog() {
   $('#adm').innerHTML = `<div class="card pad"><h2>Log perubahan</h2><div class="muted small">200 perubahan terkini.</div>
     <div class="log" style="margin-top:10px;max-height:none">${PG.logs.map(l => `<div>${esc(l.label)}: <b>${esc(l.old_val || '–')}</b> → <b>${esc(l.new_val || '–')}</b><div class="w">${esc(new Date(l.at).toLocaleString('ms-MY'))} · ${esc(l.by_email || 'sistem')}</div></div>`).join('') || '<div class="muted">Belum ada perubahan.</div>'}</div></div>`;
@@ -1159,7 +1318,7 @@ function admVersi() {
     <div class="card">
       <div class="pad row" style="justify-content:space-between;border-bottom:1px solid var(--line)">
         <div><h2>Versi agihan</h2><div class="muted small"><b>Versi semasa</b> dipaparkan kepada semua dan digunakan oleh Jana Jadual. Cipta versi baharu bila berlaku pertukaran guru, isi, kemudian jadikan semasa.</div></div>
-        <button class="btn pri" id="vNew">+ Versi baharu</button>
+        <div class="row" style="gap:6px"><button class="btn" onclick="eksportAgihan()" title="Muat turun semua data agihan (JSON)">⬇ Eksport</button><button class="btn" onclick="dlgImport()" title="Import dari fail eksport">⬆ Import</button><button class="btn pri" id="vNew">+ Versi baharu</button></div>
       </div>
       <div class="tbl-wrap"><table class="t pg-tbl">
         <thead><tr><th>Versi</th><th>Status</th><th>Slot diisi</th><th>Dicipta</th><th></th></tr></thead>
