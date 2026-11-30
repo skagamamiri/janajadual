@@ -1202,7 +1202,8 @@ function bukaDlgImport(d) {
     try {
       await jalanImport(d, pilih, { aktif: $('#iAktif').checked, set: $('#iSet').checked, kelas: !!$('#iKelas')?.checked, pg: $('#iPg').checked }, log);
       log('✔ Selesai.');
-      pending.clear(); gkPending.clear(); PG = null; D = null; await load(); adminSub = 'versi'; view = 'pengguna'; render();
+      pending.clear(); gkPending.clear(); PG = null; D = null; curVersi = null; store.del('agihan.versi'); store.del('activtime.agihan.versi');
+      await load(); adminSub = 'versi'; view = 'pengguna'; render();
     } catch (e) { log('✖ ' + fail(e), true); }
     $('#iBatal').disabled = false; $('#iBatal').textContent = 'Tutup';
   };
