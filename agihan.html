@@ -449,7 +449,7 @@ const locked = () => !!cv()?.dikunci;
 const isAdmin = () => me?.peranan === 'admin';
 const isKP = () => me?.peranan === 'ketua_panitia';
 const isPentadbir = () => me?.peranan === 'pentadbir';
-const canEditSub = code => !locked() && (isAdmin() || (isKP() && (me.subjek || []).includes(code)));
+const canEditSub = code => !locked() && (isAdmin() || isPentadbir() || (isKP() && (me.subjek || []).includes(code)));
 const canEditGK = () => !locked() && (isAdmin() || isPentadbir());
 const canEditAny = () => canEditGK() || (!locked() && isKP() && (me.subjek || []).length > 0);
 
@@ -672,7 +672,7 @@ function roNote(code) {
   if (canEditSub(code)) return '';
   if (locked()) return `<div class="ro-note">Versi ini dikunci — paparan sahaja.${isAdmin() ? ' Buka kunci di Admin → Versi.' : ''}</div>`;
   if (isKP()) return `<div class="ro-note">Anda Ketua Panitia ${esc((me.subjek || []).join(', ') || '(belum ditetapkan)')}. Subjek ini hanya boleh dilihat.</div>`;
-  if (!isAdmin()) return `<div class="ro-note">Paparan sahaja. Perubahan agihan dibuat oleh Ketua Panitia dan admin.${isPentadbir() ? ' Anda boleh memilih guru kelas di tab Guru Kelas.' : ''}</div>`;
+  if (!isAdmin()) return `<div class="ro-note">Paparan sahaja. Perubahan agihan dibuat oleh Ketua Panitia, Pentadbir dan admin.</div>`;
   return '';
 }
 // Label pilihan guru: nama + jumlah waktu semasa (semua subjek), cth. "Liew Siew Mui (24 waktu)"
@@ -1704,7 +1704,7 @@ function admPengguna() {
       </div>
       <div class="pad small muted" style="border-bottom:1px solid var(--line)">
         <span class="pill-r admin">Admin</span> urus semua termasuk pengguna &amp; jam kredit ·
-        <span class="pill-r pentadbir">Pentadbir</span> pilih guru kelas ·
+        <span class="pill-r pentadbir">Pentadbir</span> ubah agihan semua subjek &amp; pilih guru kelas ·
         <span class="pill-r ketua_panitia">Ketua Panitia</span> ubah agihan subjek panitia yang ditanda ·
         <span class="pill-r guru">Guru</span> lihat sahaja. Perubahan di sini disimpan serta-merta.
       </div>
